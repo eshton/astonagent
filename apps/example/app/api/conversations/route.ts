@@ -1,9 +1,6 @@
-import { drizzleStore } from "@astonagent/db";
-import { db } from "@/lib/db";
+import { store } from "@/lib/db";
 
 export const runtime = "nodejs";
-
-const store = drizzleStore(db);
 
 export async function GET(req: Request) {
   const url = new URL(req.url);
