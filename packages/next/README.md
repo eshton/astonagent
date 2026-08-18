@@ -52,6 +52,46 @@ The matched origin is echoed back rather than `*`, and `X-Aston-Conversation-Id`
 is added to `Access-Control-Expose-Headers` so the client can read it. A request
 from an origin that isn't allowlisted is rejected with 403.
 
+## Multi-tenancy — `siteId`
+
+One backend can serve many client sites. Set `siteId` and the route partitions
+conversations by tenant; omit it and the route stays single-tenant, exactly as
+before.
+
+```ts
+import { createChatRoute, corsForSites, siteIdFromOrigin } from "@astonagent/next";
+
+const SITES = {
+  "https://client-a.example": "client-a",
+  "https://client-b.example": "client-b",
+};
+
+export const { POST, GET, OPTIONS } = createChatRoute({
+  store,
+  cors: corsForSites(SITES),
+  siteId: siteIdFromOrigin(SITES),
+  // Per-tenant provider, prompt, and skills — the resolvers already receive
+  // the request body, so they can branch on the site.
+  provider: ({ body }) => providerForSite(body),
+});
+```
+
+The resolved site id is **authoritative**: a `siteId` in the request body is
+ignored, so a caller cannot claim another site's identity. Derive it from
+something the caller doesn't control — the `Origin` header, a hostname, or a
+per-site token.
+
+Given that, the route guarantees:
+
+- New conversations are stamped with the resolved site.
+- Reading or posting to another site's conversation returns **404**, not 403 —
+  a distinct status would confirm the id exists.
+- `GET` with no `conversationId` lists only that site's conversations.
+- A resolver that cannot identify the tenant rejects with 403, rather than
+  falling through to unscoped access.
+
+Requires the `0001_site_id` migration (`aston-db migrate`).
+
 ## Client — `useAstonChat`
 
 ```tsx

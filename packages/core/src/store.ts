@@ -4,6 +4,8 @@ export interface Conversation {
   id: string;
   title: string | null;
   userId: string | null;
+  /** Tenant that owns this conversation. Null in single-tenant deployments. */
+  siteId: string | null;
   systemPrompt: string | null;
   metadata: Record<string, unknown> | null;
   createdAt: Date;
@@ -24,6 +26,8 @@ export interface Run {
 export interface CreateConversationInput {
   id?: string;
   userId?: string;
+  /** Tenant that owns this conversation. */
+  siteId?: string;
   title?: string;
   system?: string;
   metadata?: Record<string, unknown>;
@@ -31,6 +35,8 @@ export interface CreateConversationInput {
 
 export interface ListConversationsOptions {
   userId?: string;
+  /** Restrict the listing to one tenant. */
+  siteId?: string;
   limit?: number;
   cursor?: string;
 }
@@ -42,5 +48,8 @@ export interface ConversationStore {
   saveMessage(msg: AstonMessage & { conversationId: string }): Promise<void>;
   listMessages(conversationId: string): Promise<AstonMessage[]>;
   startRun(input: { conversationId: string }): Promise<Run>;
-  finishRun(id: string, patch: Partial<Omit<Run, "id" | "conversationId" | "createdAt">>): Promise<void>;
+  finishRun(
+    id: string,
+    patch: Partial<Omit<Run, "id" | "conversationId" | "createdAt">>,
+  ): Promise<void>;
 }

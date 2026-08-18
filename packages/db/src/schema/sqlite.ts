@@ -5,6 +5,7 @@ export const conversations = sqliteTable("aston_conversations", {
   id: text("id").primaryKey(),
   title: text("title"),
   userId: text("user_id"),
+  siteId: text("site_id"),
   systemPrompt: text("system_prompt"),
   metadata: text("metadata", { mode: "json" }).$type<Record<string, unknown>>(),
   createdAt: integer("created_at", { mode: "timestamp_ms" })

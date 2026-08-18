@@ -33,6 +33,25 @@ export interface ProviderResolverContext {
   body: ChatRoutePostBody;
 }
 
+export interface SiteIdResolverContext {
+  request: Request;
+  /** Parsed POST body. Undefined on GET, which has no body. */
+  body?: ChatRoutePostBody;
+}
+
+/**
+ * Identify which tenant a request belongs to. Derive it from something the
+ * caller cannot choose — the `Origin` header, a hostname, a per-site token —
+ * rather than from a field in the request body, which any caller can set to
+ * another site's id.
+ */
+export type SiteIdResolver = (
+  ctx: SiteIdResolverContext,
+) => string | undefined | Promise<string | undefined>;
+
+/** A fixed site id, or a resolver that derives one per request. */
+export type SiteIdInput = string | SiteIdResolver;
+
 /**
  * Either a fixed Provider, or a function that picks one per request (e.g. to
  * support model switching from the client). The resolver receives the parsed
@@ -76,6 +95,18 @@ export interface ChatRouteOptions {
    * different origin.
    */
   cors?: CorsOptions;
+  /**
+   * Tenant identity, for one backend serving many client sites. Omit for a
+   * single-tenant deployment: conversations are stored with a null `siteId`
+   * and nothing is filtered, exactly as before.
+   *
+   * When set, the resolved value is authoritative — a `siteId` in the request
+   * body is ignored, so a caller cannot claim another site. Conversations are
+   * created against it, and reads of a conversation belonging to a different
+   * site return 404. A resolver returning `undefined` rejects the request:
+   * a multi-tenant deployment that cannot identify the tenant must not serve.
+   */
+  siteId?: SiteIdInput;
   /** Default model parameters. */
   temperature?: number;
   maxTokens?: number;
@@ -140,6 +171,28 @@ export function createChatRoute(opts: ChatRouteOptions): ChatRoute {
     return { headers: corsResponseHeaders(origin, opts.cors) };
   };
 
+  /**
+   * Resolve the tenant for this request. `undefined` siteId means the route is
+   * single-tenant; a configured resolver that yields nothing is a rejection,
+   * never a fallthrough to unscoped access.
+   */
+  const resolveSiteId = async (
+    ctx: SiteIdResolverContext,
+    cors: Record<string, string>,
+  ): Promise<{ rejected: Response } | { siteId: string | undefined }> => {
+    if (opts.siteId === undefined) return { siteId: undefined };
+    const siteId = typeof opts.siteId === "function" ? await opts.siteId(ctx) : opts.siteId;
+    if (!siteId) {
+      return {
+        rejected: new Response(JSON.stringify({ error: "Unknown site" }), {
+          status: 403,
+          headers: { ...JSON_HEADERS, ...cors },
+        }),
+      };
+    }
+    return { siteId };
+  };
+
   const POST = async (req: Request): Promise<Response> => {
     const gate = await gateOrigin(req);
     if ("rejected" in gate) return gate.rejected;
@@ -167,6 +220,10 @@ export function createChatRoute(opts: ChatRouteOptions): ChatRoute {
         });
       }
     }
+
+    const site = await resolveSiteId({ request: req, body }, cors);
+    if ("rejected" in site) return site.rejected;
+    const siteId = site.siteId;
 
     if (!body?.message?.content || !Array.isArray(body.message.content)) {
       return new Response(JSON.stringify({ error: "message.content is required" }), {
@@ -208,6 +265,7 @@ export function createChatRoute(opts: ChatRouteOptions): ChatRoute {
     if (!conversationId) {
       const conv = await opts.store.createConversation({
         userId: authCtx?.userId,
+        siteId,
         title: body.title,
         system: body.system,
       });
@@ -219,8 +277,16 @@ export function createChatRoute(opts: ChatRouteOptions): ChatRoute {
         await opts.store.createConversation({
           id: conversationId,
           userId: authCtx?.userId,
+          siteId,
           title: body.title,
           system: body.system,
+        });
+      } else if (siteId !== undefined && existing.siteId !== siteId) {
+        // Another tenant's conversation. 404 rather than 403: a distinct status
+        // would confirm the id exists, which is itself a cross-site leak.
+        return new Response(JSON.stringify({ error: "Not found" }), {
+          status: 404,
+          headers: { ...JSON_HEADERS, ...cors },
         });
       }
     }
@@ -322,11 +388,17 @@ export function createChatRoute(opts: ChatRouteOptions): ChatRoute {
         });
       }
     }
+    const site = await resolveSiteId({ request: req }, cors);
+    if ("rejected" in site) return site.rejected;
+    const siteId = site.siteId;
+
     const url = new URL(req.url);
     const conversationId = url.searchParams.get("conversationId");
     if (conversationId) {
       const conv = await opts.store.getConversation(conversationId);
-      if (!conv) {
+      // A conversation owned by another site is reported as missing, so the
+      // response cannot be used to probe for ids across tenants.
+      if (!conv || (siteId !== undefined && conv.siteId !== siteId)) {
         return new Response(JSON.stringify({ error: "Not found" }), {
           status: 404,
           headers: { ...JSON_HEADERS, ...cors },
@@ -337,7 +409,7 @@ export function createChatRoute(opts: ChatRouteOptions): ChatRoute {
     }
     const userId = url.searchParams.get("userId") ?? undefined;
     const limit = Number(url.searchParams.get("limit") ?? "50");
-    const conversations = await opts.store.listConversations({ userId, limit });
+    const conversations = await opts.store.listConversations({ userId, siteId, limit });
     return Response.json({ conversations }, { headers: cors });
   };
 

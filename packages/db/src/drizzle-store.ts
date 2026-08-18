@@ -1,5 +1,5 @@
 import { newId, type AstonMessage, type ContentPart, type ConversationStore } from "@astonagent/core";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq, type SQL } from "drizzle-orm";
 import * as sqliteSchema from "./schema/sqlite.js";
 import * as pgSchema from "./schema/pg.js";
 
@@ -35,6 +35,7 @@ export function drizzleStore(
         id,
         title: input.title ?? null,
         userId: input.userId ?? null,
+        siteId: input.siteId ?? null,
         systemPrompt: input.system ?? null,
         metadata: input.metadata ?? null,
         createdAt: now,
@@ -45,6 +46,7 @@ export function drizzleStore(
         id,
         title: row.title,
         userId: row.userId,
+        siteId: row.siteId,
         systemPrompt: row.systemPrompt,
         metadata: row.metadata,
         createdAt: now,
@@ -60,6 +62,7 @@ export function drizzleStore(
         id: r.id,
         title: r.title,
         userId: r.userId,
+        siteId: r.siteId ?? null,
         systemPrompt: r.systemPrompt,
         metadata: r.metadata,
         createdAt: asDate(r.createdAt),
@@ -69,15 +72,19 @@ export function drizzleStore(
 
     async listConversations(opts) {
       const limit = opts.limit ?? 50;
+      const filters: SQL[] = [];
+      if (opts.userId) filters.push(eq(conversations.userId, opts.userId));
+      if (opts.siteId) filters.push(eq(conversations.siteId, opts.siteId));
       let query = db.select().from(conversations);
-      if (opts.userId) {
-        query = query.where(eq(conversations.userId, opts.userId));
+      if (filters.length) {
+        query = query.where(filters.length === 1 ? filters[0] : and(...filters));
       }
       const rows = await query.orderBy(desc(conversations.updatedAt)).limit(limit);
       return rows.map((r: any) => ({
         id: r.id,
         title: r.title,
         userId: r.userId,
+        siteId: r.siteId ?? null,
         systemPrompt: r.systemPrompt,
         metadata: r.metadata,
         createdAt: asDate(r.createdAt),
@@ -152,4 +159,3 @@ export function drizzleStore(
     },
   };
 }
-

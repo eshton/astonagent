@@ -7,9 +7,14 @@ export type {
   ProviderInput,
   ProviderResolverContext,
   SkillsInput,
+  SiteIdInput,
+  SiteIdResolver,
+  SiteIdResolverContext,
 } from "./route.js";
 
 export type { CorsOptions, CorsOriginResolver, CorsOriginResolverContext } from "./cors.js";
+
+export { siteIdFromOrigin, corsForSites } from "./site.js";
 
 export { sseEncodeEvent, sseHeartbeat, sseStream, sseDecode } from "./sse.js";
 

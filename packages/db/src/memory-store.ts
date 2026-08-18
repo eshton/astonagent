@@ -1,4 +1,10 @@
-import { newId, type AstonMessage, type ConversationStore, type Conversation, type Run } from "@astonagent/core";
+import {
+  newId,
+  type AstonMessage,
+  type ConversationStore,
+  type Conversation,
+  type Run,
+} from "@astonagent/core";
 
 export function memoryStore(): ConversationStore {
   const convs = new Map<string, Conversation>();
@@ -13,6 +19,7 @@ export function memoryStore(): ConversationStore {
         id,
         title: input.title ?? null,
         userId: input.userId ?? null,
+        siteId: input.siteId ?? null,
         systemPrompt: input.system ?? null,
         metadata: input.metadata ?? null,
         createdAt: now,
@@ -28,6 +35,7 @@ export function memoryStore(): ConversationStore {
     async listConversations(opts) {
       let all = [...convs.values()];
       if (opts.userId) all = all.filter((c) => c.userId === opts.userId);
+      if (opts.siteId) all = all.filter((c) => c.siteId === opts.siteId);
       all.sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
       return all.slice(0, opts.limit ?? 50);
     },
