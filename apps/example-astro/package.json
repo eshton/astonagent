@@ -17,6 +17,7 @@
     "@astonagent/db": "workspace:*",
     "@astonagent/next": "workspace:*",
     "@astonagent/providers": "workspace:*",
+    "@astonagent/rag": "workspace:*",
     "@astonagent/ui": "workspace:*",
     "@astrojs/node": "^9.0.0",
     "@astrojs/react": "^4.1.0",

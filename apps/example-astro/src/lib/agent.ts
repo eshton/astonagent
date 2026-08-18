@@ -1,6 +1,8 @@
 import { memoryStore } from "@astonagent/db";
 import { defineSkill } from "@astonagent/core";
 import { ollama } from "@astonagent/providers";
+import { chunkSite, groundingSkill, keywordRetriever } from "@astonagent/rag";
+import { SITE_CONTENT } from "./content.js";
 
 /**
  * Two client sites served by one backend, keyed by the origin their widget is
@@ -27,16 +29,30 @@ export const provider = ollama({
   apiKey: process.env.OLLAMA_API_KEY,
 });
 
+/**
+ * Indexed once at module load. The corpus for a small-business site is a few
+ * dozen chunks, so a lexical index is accurate, costs nothing per request, and
+ * needs no embedding API — see the @astonagent/rag README for when to switch
+ * to embeddings.
+ */
+const retriever = keywordRetriever(chunkSite(SITE_CONTENT));
+
 /** One skill set per persona — the tab switcher in the widget picks between them. */
 const siteAgent = defineSkill({
   name: "site-agent",
   description: "Answers questions about this business.",
   instructions: [
-    "You answer questions about this business only.",
+    "You answer questions about Acme Electrical only.",
     "If you are asked about anything else, say so and point the visitor at the contact form.",
-    "Never invent prices, opening hours, or availability. If you do not know, say so.",
   ].join("\n"),
 });
+
+/**
+ * Grounding is what stops the site agent inventing a plausible price. The
+ * "never state a price that didn't come back from the search" instruction
+ * lives in this skill.
+ */
+const grounding = groundingSkill({ retriever, subject: "Acme Electrical" });
 
 const generalAgent = defineSkill({
   name: "general-agent",
@@ -45,5 +61,7 @@ const generalAgent = defineSkill({
 });
 
 export function skillsForPersona(persona: unknown) {
-  return persona === "site" ? [siteAgent] : [generalAgent];
+  // The site agent is grounded; the general one deliberately is not, so the
+  // difference between the two tabs is visible in the demo.
+  return persona === "site" ? [siteAgent, grounding] : [generalAgent];
 }
