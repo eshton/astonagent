@@ -4,6 +4,9 @@ export type { ThemeProviderProps } from "./ThemeProvider.js";
 export { Chat } from "./Chat.js";
 export type { ChatProps, ChatSlots, ChatChildrenState } from "./Chat.js";
 
+export { ChatWidget } from "./ChatWidget.js";
+export type { ChatWidgetProps, ChatWidgetPersona } from "./ChatWidget.js";
+
 export { MessageList } from "./MessageList.js";
 export type { MessageListProps, MessageListSlots } from "./MessageList.js";
 

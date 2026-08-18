@@ -1,0 +1,33 @@
+{
+  "name": "@astonagent/example-astro",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "start": "node ./dist/server/entry.mjs",
+    "typecheck": "astro check --minimumSeverity error",
+    "lint": "echo 'lint: skipped'",
+    "test": "echo 'no tests'",
+    "clean": "rm -rf dist .astro .turbo"
+  },
+  "dependencies": {
+    "@astonagent/core": "workspace:*",
+    "@astonagent/db": "workspace:*",
+    "@astonagent/next": "workspace:*",
+    "@astonagent/providers": "workspace:*",
+    "@astonagent/ui": "workspace:*",
+    "@astrojs/node": "^9.0.0",
+    "@astrojs/react": "^4.1.0",
+    "astro": "^5.1.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.7",
+    "@types/react-dom": "^19.0.3",
+    "typescript": "^5.7.3",
+    "@astrojs/check": "^0.9.4"
+  }
+}

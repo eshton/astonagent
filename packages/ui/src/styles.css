@@ -480,3 +480,175 @@
   padding: 32px;
   text-align: center;
 }
+
+/* ---------------------------------------------------------------------------
+ * ChatWidget — floating launcher + overlay panel.
+ * Every value reads from the same tokens as the inline chat, so a site that
+ * themes one has themed the other.
+ * ------------------------------------------------------------------------ */
+
+.aston-widget {
+  position: fixed;
+  bottom: 24px;
+  z-index: 2147483000;
+  font-family: var(--aston-font-sans);
+}
+
+.aston-widget[data-position="bottom-right"] {
+  right: 24px;
+}
+
+.aston-widget[data-position="bottom-left"] {
+  left: 24px;
+}
+
+.aston-widget-launcher {
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  border: none;
+  background: var(--aston-accent);
+  color: #fff;
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 18%);
+}
+
+.aston-widget[data-position="bottom-left"] .aston-widget-launcher {
+  right: auto;
+  left: 0;
+}
+
+.aston-widget-launcher:focus-visible {
+  outline: 2px solid var(--aston-fg);
+  outline-offset: 2px;
+}
+
+.aston-widget-panel {
+  position: absolute;
+  bottom: 72px;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  width: min(380px, calc(100vw - 32px));
+  height: min(560px, calc(100vh - 120px));
+  background: var(--aston-bg);
+  color: var(--aston-fg);
+  border: 1px solid var(--aston-border);
+  border-radius: var(--aston-radius);
+  box-shadow: 0 12px 40px rgb(0 0 0 / 22%);
+  overflow: hidden;
+}
+
+.aston-widget[data-position="bottom-left"] .aston-widget-panel {
+  right: auto;
+  left: 0;
+}
+
+.aston-widget-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--aston-border);
+}
+
+.aston-widget-heading {
+  font-weight: 600;
+}
+
+.aston-widget-close {
+  border: none;
+  background: none;
+  color: var(--aston-muted);
+  cursor: pointer;
+  font-size: 15px;
+  line-height: 1;
+  padding: 4px;
+}
+
+.aston-widget-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 8px 10px 0;
+  border-bottom: 1px solid var(--aston-border);
+}
+
+.aston-widget-tab {
+  border: none;
+  background: none;
+  color: var(--aston-muted);
+  cursor: pointer;
+  padding: 6px 10px;
+  font-size: 13px;
+  border-bottom: 2px solid transparent;
+}
+
+.aston-widget-tab[aria-selected="true"] {
+  color: var(--aston-fg);
+  border-bottom-color: var(--aston-accent);
+  font-weight: 600;
+}
+
+.aston-widget-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.aston-widget-greeting {
+  margin: 0;
+  padding: 14px 16px 0;
+  color: var(--aston-muted);
+  font-size: 14px;
+}
+
+.aston-widget-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 12px 10px;
+}
+
+.aston-widget-chip {
+  border: 1px solid var(--aston-border);
+  border-radius: 999px;
+  background: var(--aston-bg);
+  color: var(--aston-fg);
+  cursor: pointer;
+  font-size: 13px;
+  padding: 6px 12px;
+  text-align: left;
+}
+
+.aston-widget-chip:hover {
+  border-color: var(--aston-accent);
+  color: var(--aston-accent);
+}
+
+.aston-widget-disclaimer {
+  margin: 0;
+  padding: 8px 14px 12px;
+  color: var(--aston-muted);
+  font-size: 11px;
+  line-height: 1.4;
+  border-top: 1px solid var(--aston-border);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .aston-widget-panel {
+    animation: aston-widget-in 140ms ease-out;
+  }
+}
+
+@keyframes aston-widget-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}

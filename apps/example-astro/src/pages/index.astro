@@ -1,0 +1,59 @@
+---
+import { ChatWidget } from "@astonagent/ui";
+import "@astonagent/ui/styles.css";
+---
+
+<html lang="en" data-aston-theme="aston-default">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>astonagent — Astro example</title>
+    <style>
+      body {
+        font-family: ui-sans-serif, system-ui, sans-serif;
+        margin: 0;
+        padding: 64px 24px;
+        line-height: 1.6;
+        color: #0f0f12;
+      }
+      main { max-width: 640px; margin: 0 auto; }
+      h1 { font-size: 2rem; margin-bottom: 0.25em; }
+      p.lead { color: #6b7280; font-size: 1.05rem; }
+      code { background: #f3f4f6; padding: 2px 6px; border-radius: 4px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Acme Electrical</h1>
+      <p class="lead">
+        A stand-in for a hosted client site. The page is static; the chat widget
+        in the corner is a React island talking to <code>/api/chat</code>.
+      </p>
+      <p>
+        The widget is mounted with <code>client:idle</code>, so it costs nothing
+        until the browser is done with the important work.
+      </p>
+    </main>
+
+    <ChatWidget
+      client:idle
+      heading="Ask us anything"
+      launcherLabel="Open chat"
+      disclaimer="AI assistant — answers may be wrong. Use the contact form for a real quote."
+      personas={[
+        {
+          id: "site",
+          label: "The site's agent",
+          greeting: "Hi! Ask me about Acme Electrical.",
+          suggestions: ["What areas do you cover?", "How do I get a quote?"],
+        },
+        {
+          id: "general",
+          label: "Your agent",
+          greeting: "A general-purpose assistant.",
+          suggestions: ["Explain what this demo shows"],
+        },
+      ]}
+    />
+  </body>
+</html>
