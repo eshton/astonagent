@@ -9,6 +9,8 @@ export type {
   SkillsInput,
 } from "./route.js";
 
+export type { CorsOptions, CorsOriginResolver, CorsOriginResolverContext } from "./cors.js";
+
 export { sseEncodeEvent, sseHeartbeat, sseStream, sseDecode } from "./sse.js";
 
 // Client hook is re-exported via the "./client" subpath so server bundles don't

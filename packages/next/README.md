@@ -24,6 +24,34 @@ export const { POST, GET } = createChatRoute({
 });
 ```
 
+## Cross-origin embedding — `cors`
+
+The package imports nothing from Next.js — it only uses the standard Web
+`Request`/`Response` API — so the same route runs on any host that speaks that
+API (Astro, Cloudflare Workers, Deno). `next` is an optional peer dependency.
+
+When client sites call a central backend on a different origin, allowlist those
+origins. Without `cors` set, no CORS headers are sent at all.
+
+```ts
+export const { POST, GET, OPTIONS } = createChatRoute({
+  provider,
+  store,
+  cors: {
+    // Exact-match list, a resolver for per-site lookups, or "*" for local dev.
+    origins: ["https://client-a.example", "https://client-b.example"],
+  },
+  // The auth hook receives the parsed POST body, so a token carried in it
+  // (e.g. a Cloudflare Turnstile response) can be verified here.
+  auth: async ({ body }) =>
+    (await verifyTurnstile(body?.turnstileToken)) ? { userId: "anon" } : null,
+});
+```
+
+The matched origin is echoed back rather than `*`, and `X-Aston-Conversation-Id`
+is added to `Access-Control-Expose-Headers` so the client can read it. A request
+from an origin that isn't allowlisted is rejected with 403.
+
 ## Client — `useAstonChat`
 
 ```tsx
@@ -43,4 +71,4 @@ export function MyChat({ id }: { id?: string }) {
 
 The route streams [Server-Sent Events](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events/Using_server-sent_events). Each frame is a `StreamEvent` from `@astonagent/core` encoded as a single `data: ` line. Use `sseEncodeEvent` / `sseDecode` to interop manually.
 
-The `X-Aston-Conversation-Id` response header on POST tells you the conversation id that was used (created if not provided).
+The `X-Aston-Conversation-Id` response header on POST tells you the conversation id that was used (created if not provided). Reading it from a cross-origin caller requires `cors` to be configured — see above.

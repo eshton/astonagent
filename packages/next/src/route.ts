@@ -11,10 +11,21 @@ import {
   type StreamEvent,
   type ToolDef,
 } from "@astonagent/core";
+import {
+  corsPreflightHeaders,
+  corsResponseHeaders,
+  isOriginAllowed,
+  type CorsOptions,
+} from "./cors.js";
 import { sseStream } from "./sse.js";
 
 export interface ChatRouteAuthContext {
   request: Request;
+  /**
+   * The parsed POST body, so the hook can verify a token carried in it (e.g.
+   * a Cloudflare Turnstile response). Undefined on GET, which has no body.
+   */
+  body?: ChatRoutePostBody;
 }
 
 export interface ProviderResolverContext {
@@ -36,9 +47,7 @@ export type ProviderInput =
  * Skills to enable for the request — a fixed list, or a resolver that picks
  * them from the request body (e.g. a client-sent `skills` array of names).
  */
-export type SkillsInput =
-  | Skill[]
-  | ((ctx: ProviderResolverContext) => Skill[] | Promise<Skill[]>);
+export type SkillsInput = Skill[] | ((ctx: ProviderResolverContext) => Skill[] | Promise<Skill[]>);
 
 export interface ChatRouteOptions {
   provider: ProviderInput;
@@ -54,8 +63,19 @@ export interface ChatRouteOptions {
   /**
    * Optional auth hook. Return `null` to reject with 401, or a context object
    * (currently just `{ userId }`) to allow. If omitted, all requests pass.
+   *
+   * On POST this runs after the body is parsed, so `ctx.body` is available for
+   * verifying a token sent in the request body.
    */
-  auth?: (ctx: ChatRouteAuthContext) => Promise<{ userId: string } | null> | { userId: string } | null;
+  auth?: (
+    ctx: ChatRouteAuthContext,
+  ) => Promise<{ userId: string } | null> | { userId: string } | null;
+  /**
+   * Cross-origin access. Omit to send no CORS headers at all (same-origin
+   * deployments). Required when client sites call a central backend from a
+   * different origin.
+   */
+  cors?: CorsOptions;
   /** Default model parameters. */
   temperature?: number;
   maxTokens?: number;
@@ -75,6 +95,8 @@ export interface ChatRoutePostBody {
 export interface ChatRoute {
   POST: (req: Request) => Promise<Response>;
   GET: (req: Request) => Promise<Response>;
+  /** CORS preflight. Returns 204 with no CORS headers when `cors` is unset. */
+  OPTIONS: (req: Request) => Promise<Response>;
 }
 
 const JSON_HEADERS = { "Content-Type": "application/json" };
@@ -91,34 +113,65 @@ const SSE_HEADERS = {
  * POST body shape: { conversationId?, message: { content }, system?, title? }
  * GET ?conversationId=... → { messages: AstonMessage[] }
  * GET (no params) → { conversations: Conversation[] }
+ * OPTIONS → CORS preflight (204), when `cors` is configured.
  */
 export function createChatRoute(opts: ChatRouteOptions): ChatRoute {
-  const POST = async (req: Request): Promise<Response> => {
-    let authCtx: { userId: string } | null = null;
-    if (opts.auth) {
-      authCtx = await opts.auth({ request: req });
-      if (!authCtx) {
-        return new Response(JSON.stringify({ error: "Unauthorized" }), {
-          status: 401,
-          headers: JSON_HEADERS,
-        });
-      }
+  /**
+   * Enforce the origin allowlist and compute the CORS headers every response
+   * to this request must carry. Rejects outright rather than quietly serving
+   * an unlisted origin without headers.
+   */
+  const gateOrigin = async (
+    req: Request,
+  ): Promise<{ rejected: Response } | { headers: Record<string, string> }> => {
+    if (!opts.cors) return { headers: {} };
+    const origin = req.headers.get("Origin");
+    // No Origin means a same-origin or non-browser caller; nothing to echo,
+    // but the response still varies by origin for cache correctness.
+    if (!origin) return { headers: { Vary: "Origin" } };
+    if (!(await isOriginAllowed(origin, opts.cors, req))) {
+      return {
+        rejected: new Response(JSON.stringify({ error: "Origin not allowed" }), {
+          status: 403,
+          headers: { ...JSON_HEADERS, Vary: "Origin" },
+        }),
+      };
     }
+    return { headers: corsResponseHeaders(origin, opts.cors) };
+  };
 
+  const POST = async (req: Request): Promise<Response> => {
+    const gate = await gateOrigin(req);
+    if ("rejected" in gate) return gate.rejected;
+    const cors = gate.headers;
+
+    // The body is parsed before auth so the hook can verify a token carried
+    // in it (Turnstile), which is impossible once the stream is consumed.
     let body: ChatRoutePostBody;
     try {
       body = (await req.json()) as ChatRoutePostBody;
     } catch {
       return new Response(JSON.stringify({ error: "Invalid JSON" }), {
         status: 400,
-        headers: JSON_HEADERS,
+        headers: { ...JSON_HEADERS, ...cors },
       });
+    }
+
+    let authCtx: { userId: string } | null = null;
+    if (opts.auth) {
+      authCtx = await opts.auth({ request: req, body });
+      if (!authCtx) {
+        return new Response(JSON.stringify({ error: "Unauthorized" }), {
+          status: 401,
+          headers: { ...JSON_HEADERS, ...cors },
+        });
+      }
     }
 
     if (!body?.message?.content || !Array.isArray(body.message.content)) {
       return new Response(JSON.stringify({ error: "message.content is required" }), {
         status: 400,
-        headers: JSON_HEADERS,
+        headers: { ...JSON_HEADERS, ...cors },
       });
     }
 
@@ -132,7 +185,7 @@ export function createChatRoute(opts: ChatRouteOptions): ChatRoute {
       const message = err instanceof Error ? err.message : "Failed to resolve provider";
       return new Response(JSON.stringify({ error: message }), {
         status: 400,
-        headers: JSON_HEADERS,
+        headers: { ...JSON_HEADERS, ...cors },
       });
     }
 
@@ -141,12 +194,12 @@ export function createChatRoute(opts: ChatRouteOptions): ChatRoute {
       resolvedSkills =
         typeof opts.skills === "function"
           ? await opts.skills({ request: req, body })
-          : opts.skills ?? [];
+          : (opts.skills ?? []);
     } catch (err) {
       const message = err instanceof Error ? err.message : "Failed to resolve skills";
       return new Response(JSON.stringify({ error: message }), {
         status: 400,
-        headers: JSON_HEADERS,
+        headers: { ...JSON_HEADERS, ...cors },
       });
     }
 
@@ -175,9 +228,7 @@ export function createChatRoute(opts: ChatRouteOptions): ChatRoute {
     const conv = await opts.store.getConversation(conversationId);
     const baseSystem =
       conv?.systemPrompt ??
-      (typeof opts.system === "function"
-        ? await opts.system({ conversationId })
-        : opts.system);
+      (typeof opts.system === "function" ? await opts.system({ conversationId }) : opts.system);
 
     // Fold any enabled skills into the system prompt, tools, and server tools.
     const composed = composeSkills({
@@ -235,8 +286,7 @@ export function createChatRoute(opts: ChatRouteOptions): ChatRoute {
           if (ev.type === "message-stop") {
             finalUsage.promptTokens += ev.usage.promptTokens;
             finalUsage.completionTokens += ev.usage.completionTokens;
-            finalUsage.cachedTokens =
-              (finalUsage.cachedTokens ?? 0) + (ev.usage.cachedTokens ?? 0);
+            finalUsage.cachedTokens = (finalUsage.cachedTokens ?? 0) + (ev.usage.cachedTokens ?? 0);
           } else if (ev.type === "error") {
             errored = new Error(ev.error.message);
           }
@@ -254,17 +304,21 @@ export function createChatRoute(opts: ChatRouteOptions): ChatRoute {
     }
 
     return new Response(sseStream(withFinish()), {
-      headers: { ...SSE_HEADERS, "X-Aston-Conversation-Id": cid },
+      headers: { ...SSE_HEADERS, ...cors, "X-Aston-Conversation-Id": cid },
     });
   };
 
   const GET = async (req: Request): Promise<Response> => {
+    const gate = await gateOrigin(req);
+    if ("rejected" in gate) return gate.rejected;
+    const cors = gate.headers;
+
     if (opts.auth) {
       const ok = await opts.auth({ request: req });
       if (!ok) {
         return new Response(JSON.stringify({ error: "Unauthorized" }), {
           status: 401,
-          headers: JSON_HEADERS,
+          headers: { ...JSON_HEADERS, ...cors },
         });
       }
     }
@@ -275,17 +329,27 @@ export function createChatRoute(opts: ChatRouteOptions): ChatRoute {
       if (!conv) {
         return new Response(JSON.stringify({ error: "Not found" }), {
           status: 404,
-          headers: JSON_HEADERS,
+          headers: { ...JSON_HEADERS, ...cors },
         });
       }
       const messages = await opts.store.listMessages(conversationId);
-      return Response.json({ conversation: conv, messages });
+      return Response.json({ conversation: conv, messages }, { headers: cors });
     }
     const userId = url.searchParams.get("userId") ?? undefined;
     const limit = Number(url.searchParams.get("limit") ?? "50");
     const conversations = await opts.store.listConversations({ userId, limit });
-    return Response.json({ conversations });
+    return Response.json({ conversations }, { headers: cors });
   };
 
-  return { POST, GET };
+  const OPTIONS = async (req: Request): Promise<Response> => {
+    if (!opts.cors) return new Response(null, { status: 204 });
+    const origin = req.headers.get("Origin");
+    if (!origin) return new Response(null, { status: 204, headers: { Vary: "Origin" } });
+    if (!(await isOriginAllowed(origin, opts.cors, req))) {
+      return new Response(null, { status: 403, headers: { Vary: "Origin" } });
+    }
+    return new Response(null, { status: 204, headers: corsPreflightHeaders(origin, opts.cors) });
+  };
+
+  return { POST, GET, OPTIONS };
 }
