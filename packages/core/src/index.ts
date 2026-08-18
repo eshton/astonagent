@@ -32,6 +32,8 @@ export type {
   CreateConversationInput,
   ListConversationsOptions,
   ConversationStore,
+  TokenUsageQuery,
+  TokenUsageTotal,
 } from "./store.js";
 
 export type { AgentHooks, RunContext, RunOptions } from "./loop.js";

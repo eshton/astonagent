@@ -41,6 +41,20 @@ export interface ListConversationsOptions {
   cursor?: string;
 }
 
+export interface TokenUsageQuery {
+  /** Restrict to one tenant. Omit to total across the whole deployment. */
+  siteId?: string;
+  /** Only count runs started at or after this time. */
+  since: Date;
+}
+
+export interface TokenUsageTotal {
+  promptTokens: number;
+  completionTokens: number;
+  /** promptTokens + completionTokens. Cached tokens are not counted twice. */
+  totalTokens: number;
+}
+
 export interface ConversationStore {
   createConversation(input: CreateConversationInput): Promise<Conversation>;
   getConversation(id: string): Promise<Conversation | null>;
@@ -52,4 +66,14 @@ export interface ConversationStore {
     id: string,
     patch: Partial<Omit<Run, "id" | "conversationId" | "createdAt">>,
   ): Promise<void>;
+  /**
+   * Total tokens recorded on runs, optionally for a single tenant. Backs
+   * per-site spend caps without a parallel ledger — `aston_runs` already
+   * stores per-run usage.
+   *
+   * Optional: a store that cannot aggregate may omit it, in which case
+   * token-budget enforcement is unavailable and the route fails closed rather
+   * than silently allowing unlimited spend.
+   */
+  sumTokenUsage?(query: TokenUsageQuery): Promise<TokenUsageTotal>;
 }

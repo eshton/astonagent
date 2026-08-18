@@ -64,6 +64,18 @@ export function memoryStore(): ConversationStore {
       runs.set(id, run);
       return run;
     },
+    async sumTokenUsage({ siteId, since }) {
+      let promptTokens = 0;
+      let completionTokens = 0;
+      for (const run of runs.values()) {
+        if (run.createdAt < since) continue;
+        if (siteId && convs.get(run.conversationId)?.siteId !== siteId) continue;
+        promptTokens += run.promptTokens ?? 0;
+        completionTokens += run.completionTokens ?? 0;
+      }
+      return { promptTokens, completionTokens, totalTokens: promptTokens + completionTokens };
+    },
+
     async finishRun(id, patch) {
       const existing = runs.get(id);
       if (!existing) return;

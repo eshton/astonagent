@@ -92,6 +92,43 @@ Given that, the route guarantees:
 
 Requires the `0001_site_id` migration (`aston-db migrate`).
 
+## Limits — abuse and spend
+
+A public widget is unauthenticated by design: anyone on a client's page can
+spend provider tokens. Three independent ceilings, all off by default.
+
+```ts
+createChatRoute({
+  store,
+  siteId: siteIdFromOrigin(SITES),
+  limits: {
+    requestsPerWindow: 20, // per tenant, per windowSeconds (default 60)
+    messagesPerConversation: 40,
+    tokensPerWindow: 500_000, // per tenant, per tokenBudgetWindowHours (default 24)
+  },
+});
+```
+
+A request that crosses a ceiling gets a normal 200 SSE stream carrying a
+plain-language reply, not an error — on a marketing page a raw error reads as
+broken software. The agent never runs, so a blocked request costs nothing.
+Every such response carries `X-Aston-Limit-Exceeded: requests | messages |
+tokens`.
+
+- `mode: "status"` → 429 with `Retry-After` instead.
+- `text: (info) => "..."` → customise the wording per site and language.
+- `key: ({ request }) => ...` → count per visitor (e.g. `CF-Connecting-IP`)
+  rather than per site.
+
+Spend comes from the `aston_runs` table via `sumTokenUsage`, so there's no
+second ledger to keep in sync. If `tokensPerWindow` is set but the store can't
+report usage, the route **fails closed** — unknown spend counts as over budget.
+
+`memoryRateLimitStore()` is the default counter and is per-process: fine for one
+long-lived server, wrong across isolates, where each keeps its own count. Supply
+a shared `RateLimitStore` (KV, Durable Object, Redis) for anything
+multi-instance.
+
 ## Client — `useAstonChat`
 
 ```tsx

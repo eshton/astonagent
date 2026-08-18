@@ -17,6 +17,15 @@ import {
   isOriginAllowed,
   type CorsOptions,
 } from "./cors.js";
+import {
+  defaultLimitText,
+  limitWindowSeconds,
+  memoryRateLimitStore,
+  tokenWindowStart,
+  type LimitExceeded,
+  type LimitOptions,
+  type RateLimitStore,
+} from "./limits.js";
 import { sseStream } from "./sse.js";
 
 export interface ChatRouteAuthContext {
@@ -107,6 +116,11 @@ export interface ChatRouteOptions {
    * a multi-tenant deployment that cannot identify the tenant must not serve.
    */
   siteId?: SiteIdInput;
+  /**
+   * Abuse and spend ceilings for a public endpoint. Omit for no limits, which
+   * is only appropriate behind auth.
+   */
+  limits?: LimitOptions;
   /** Default model parameters. */
   temperature?: number;
   maxTokens?: number;
@@ -193,6 +207,88 @@ export function createChatRoute(opts: ChatRouteOptions): ChatRoute {
     return { siteId };
   };
 
+  // One shared counter per route, so the default in-process store isn't
+  // rebuilt (and reset) on every request.
+  const rateStore: RateLimitStore = opts.limits?.store ?? memoryRateLimitStore();
+
+  /**
+   * Answer a request that crossed a ceiling. The default is a normal SSE
+   * stream carrying a plain-language reply: the widget sits on a client's
+   * marketing page, where a raw error reads as broken software. The agent
+   * never runs, so this costs no provider tokens either way.
+   */
+  const limitResponse = (info: LimitExceeded, cors: Record<string, string>): Response => {
+    const limits = opts.limits ?? {};
+    const headers: Record<string, string> = { ...cors, "X-Aston-Limit-Exceeded": info.kind };
+    if (info.resetAt) {
+      headers["Retry-After"] = String(Math.max(1, Math.ceil((info.resetAt - Date.now()) / 1000)));
+    }
+
+    if (limits.mode === "status") {
+      return new Response(JSON.stringify({ error: "Limit exceeded", limit: info.kind }), {
+        status: 429,
+        headers: { ...JSON_HEADERS, ...headers },
+      });
+    }
+
+    const text = (limits.text ?? defaultLimitText)(info);
+    async function* fallback(): AsyncIterable<StreamEvent> {
+      yield { type: "message-start", messageId: newId("msg") };
+      yield { type: "text-delta", delta: text };
+      yield {
+        type: "message-stop",
+        stopReason: "end_turn",
+        usage: { promptTokens: 0, completionTokens: 0 },
+      };
+    }
+    return new Response(sseStream(fallback()), { headers: { ...SSE_HEADERS, ...headers } });
+  };
+
+  /**
+   * Ceilings that can be judged before any conversation exists: request rate
+   * and the tenant's token budget. Checked early so a blocked request never
+   * reaches the provider.
+   */
+  const checkPreflightLimits = async (
+    req: Request,
+    siteId: string | undefined,
+  ): Promise<LimitExceeded | null> => {
+    const limits = opts.limits;
+    if (!limits) return null;
+
+    if (limits.requestsPerWindow !== undefined) {
+      const key = limits.key ? limits.key({ request: req, siteId }) : (siteId ?? "global");
+      const window = limitWindowSeconds(limits);
+      const { count, resetAt } = await rateStore.hit(`req:${key}`, window);
+      if (count > limits.requestsPerWindow) {
+        return {
+          kind: "requests",
+          limit: limits.requestsPerWindow,
+          observed: count,
+          resetAt,
+          siteId,
+        };
+      }
+    }
+
+    if (limits.tokensPerWindow !== undefined) {
+      // Fail closed: a store that cannot report spend must not be treated as
+      // a store reporting zero spend.
+      if (!opts.store.sumTokenUsage) {
+        return { kind: "tokens", limit: limits.tokensPerWindow, observed: Infinity, siteId };
+      }
+      const { totalTokens } = await opts.store.sumTokenUsage({
+        siteId,
+        since: tokenWindowStart(limits, Date.now()),
+      });
+      if (totalTokens >= limits.tokensPerWindow) {
+        return { kind: "tokens", limit: limits.tokensPerWindow, observed: totalTokens, siteId };
+      }
+    }
+
+    return null;
+  };
+
   const POST = async (req: Request): Promise<Response> => {
     const gate = await gateOrigin(req);
     if ("rejected" in gate) return gate.rejected;
@@ -231,6 +327,10 @@ export function createChatRoute(opts: ChatRouteOptions): ChatRoute {
         headers: { ...JSON_HEADERS, ...cors },
       });
     }
+
+    // Before the provider, so a throttled request costs nothing to serve.
+    const preflight = await checkPreflightLimits(req, siteId);
+    if (preflight) return limitResponse(preflight, cors);
 
     let provider: Provider;
     try {
@@ -288,6 +388,21 @@ export function createChatRoute(opts: ChatRouteOptions): ChatRoute {
           status: 404,
           headers: { ...JSON_HEADERS, ...cors },
         });
+      }
+    }
+
+    // Judged after the conversation is resolved (and site-checked, so the
+    // count can't be probed across tenants) but before anything is written.
+    const messageCap = opts.limits?.messagesPerConversation;
+    if (messageCap !== undefined) {
+      const existingCount = (await opts.store.listMessages(conversationId)).filter(
+        (m) => m.role === "user",
+      ).length;
+      if (existingCount >= messageCap) {
+        return limitResponse(
+          { kind: "messages", limit: messageCap, observed: existingCount, siteId },
+          cors,
+        );
       }
     }
 

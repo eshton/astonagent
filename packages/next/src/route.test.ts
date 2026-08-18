@@ -11,12 +11,17 @@ import { createChatRoute, type ChatRoutePostBody } from "./route.js";
 import { corsForSites, siteIdFromOrigin } from "./site.js";
 
 /** Minimal in-memory store so the route can run without @astonagent/db. */
-function fakeStore(): ConversationStore & { conversations: Conversation[] } {
+function fakeStore(): ConversationStore & { conversations: Conversation[]; tokensUsed: number } {
   const conversations: Conversation[] = [];
   const messages = new Map<string, AstonMessage[]>();
   let seq = 0;
   return {
     conversations,
+    tokensUsed: 0,
+    async sumTokenUsage() {
+      const used = (this as { tokensUsed: number }).tokensUsed;
+      return { promptTokens: used, completionTokens: 0, totalTokens: used };
+    },
     async createConversation(input) {
       const conv: Conversation = {
         id: input.id ?? `conv_${++seq}`,
@@ -362,5 +367,159 @@ describe("createChatRoute — siteId multi-tenancy", () => {
     await route.POST(postRequest(validBody));
 
     expect(store.conversations[0]?.siteId).toBe("only-site");
+  });
+});
+
+describe("createChatRoute — limits", () => {
+  /** Reads the streamed text out of a fallback SSE response. */
+  async function streamText(res: Response): Promise<string> {
+    return (await res.text())
+      .split("\n")
+      .filter((l) => l.startsWith("data: "))
+      .map((l) => JSON.parse(l.slice(6)) as StreamEvent)
+      .filter((e): e is Extract<StreamEvent, { type: "text-delta" }> => e.type === "text-delta")
+      .map((e) => e.delta)
+      .join("");
+  }
+
+  it("allows requests up to the rate limit and degrades after it", async () => {
+    const route = createChatRoute({
+      provider: fakeProvider,
+      store: fakeStore(),
+      limits: { requestsPerWindow: 2 },
+    });
+
+    expect((await route.POST(postRequest(validBody))).status).toBe(200);
+    expect((await route.POST(postRequest(validBody))).status).toBe(200);
+
+    const third = await route.POST(postRequest(validBody));
+    // Still 200: the widget shows a polite reply rather than looking broken.
+    expect(third.status).toBe(200);
+    expect(third.headers.get("X-Aston-Limit-Exceeded")).toBe("requests");
+    expect(await streamText(third)).toMatch(/try again/i);
+  });
+
+  it("returns 429 with Retry-After in status mode", async () => {
+    const route = createChatRoute({
+      provider: fakeProvider,
+      store: fakeStore(),
+      limits: { requestsPerWindow: 1, mode: "status" },
+    });
+
+    await route.POST(postRequest(validBody));
+    const blocked = await route.POST(postRequest(validBody));
+
+    expect(blocked.status).toBe(429);
+    expect(Number(blocked.headers.get("Retry-After"))).toBeGreaterThan(0);
+  });
+
+  it("counts the rate limit per site, so one tenant cannot exhaust another", async () => {
+    const SITES = { "https://a.example": "a", "https://b.example": "b" };
+    const route = createChatRoute({
+      provider: fakeProvider,
+      store: fakeStore(),
+      siteId: siteIdFromOrigin(SITES),
+      limits: { requestsPerWindow: 1 },
+    });
+
+    await route.POST(postRequest(validBody, { Origin: "https://a.example" }));
+    const aBlocked = await route.POST(postRequest(validBody, { Origin: "https://a.example" }));
+    const bStillOk = await route.POST(postRequest(validBody, { Origin: "https://b.example" }));
+
+    expect(aBlocked.headers.get("X-Aston-Limit-Exceeded")).toBe("requests");
+    expect(bStillOk.headers.get("X-Aston-Limit-Exceeded")).toBeNull();
+  });
+
+  it("caps the number of user messages in one conversation", async () => {
+    const store = fakeStore();
+    const route = createChatRoute({
+      provider: fakeProvider,
+      store,
+      limits: { messagesPerConversation: 2 },
+    });
+
+    const first = await route.POST(postRequest(validBody));
+    await first.text();
+    const conversationId = store.conversations[0]!.id;
+    const send = () => route.POST(postRequest({ ...validBody, conversationId }));
+
+    const second = await send();
+    await second.text();
+    const third = await send();
+
+    expect(second.headers.get("X-Aston-Limit-Exceeded")).toBeNull();
+    expect(third.headers.get("X-Aston-Limit-Exceeded")).toBe("messages");
+    expect(await streamText(third)).toMatch(/new one|email/i);
+  });
+
+  it("blocks once the tenant's token budget is spent", async () => {
+    const store = fakeStore();
+    const route = createChatRoute({
+      provider: fakeProvider,
+      store,
+      // The fake store reports 1000 tokens already spent this window.
+      limits: { tokensPerWindow: 1000 },
+    });
+    store.tokensUsed = 1000;
+
+    const res = await route.POST(postRequest(validBody));
+
+    expect(res.headers.get("X-Aston-Limit-Exceeded")).toBe("tokens");
+    expect(store.conversations).toHaveLength(0);
+  });
+
+  it("still serves while the tenant is under budget", async () => {
+    const store = fakeStore();
+    const route = createChatRoute({
+      provider: fakeProvider,
+      store,
+      limits: { tokensPerWindow: 1000 },
+    });
+    store.tokensUsed = 999;
+
+    const res = await route.POST(postRequest(validBody));
+
+    expect(res.headers.get("X-Aston-Limit-Exceeded")).toBeNull();
+  });
+
+  it("fails closed when a token budget is set but the store cannot report usage", async () => {
+    const store = fakeStore();
+    delete (store as { sumTokenUsage?: unknown }).sumTokenUsage;
+    const route = createChatRoute({
+      provider: fakeProvider,
+      store,
+      limits: { tokensPerWindow: 1000 },
+    });
+
+    const res = await route.POST(postRequest(validBody));
+
+    // Unknown spend is treated as over budget, never as zero.
+    expect(res.headers.get("X-Aston-Limit-Exceeded")).toBe("tokens");
+  });
+
+  it("supports a custom key so limits can count per visitor instead of per site", async () => {
+    const route = createChatRoute({
+      provider: fakeProvider,
+      store: fakeStore(),
+      limits: {
+        requestsPerWindow: 1,
+        key: ({ request }) => request.headers.get("CF-Connecting-IP") ?? "unknown",
+      },
+    });
+
+    await route.POST(postRequest(validBody, { "CF-Connecting-IP": "1.1.1.1" }));
+    const sameIp = await route.POST(postRequest(validBody, { "CF-Connecting-IP": "1.1.1.1" }));
+    const otherIp = await route.POST(postRequest(validBody, { "CF-Connecting-IP": "2.2.2.2" }));
+
+    expect(sameIp.headers.get("X-Aston-Limit-Exceeded")).toBe("requests");
+    expect(otherIp.headers.get("X-Aston-Limit-Exceeded")).toBeNull();
+  });
+
+  it("applies no ceilings when limits are not configured", async () => {
+    const route = createChatRoute({ provider: fakeProvider, store: fakeStore() });
+    for (let i = 0; i < 5; i++) {
+      const res = await route.POST(postRequest(validBody));
+      expect(res.headers.get("X-Aston-Limit-Exceeded")).toBeNull();
+    }
   });
 });

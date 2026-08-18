@@ -1,5 +1,5 @@
 import { newId, type AstonMessage, type ContentPart, type ConversationStore } from "@astonagent/core";
-import { and, desc, eq, type SQL } from "drizzle-orm";
+import { and, desc, eq, gte, sql, type SQL } from "drizzle-orm";
 import * as sqliteSchema from "./schema/sqlite.js";
 import * as pgSchema from "./schema/pg.js";
 
@@ -145,6 +145,31 @@ export function drizzleStore(
         error: null,
         createdAt: now,
       };
+    },
+
+    async sumTokenUsage({ siteId, since }) {
+      // Runs carry no siteId of their own; join through the conversation that
+      // owns them so spend is attributed to the right tenant.
+      //
+      // Aggregated in SQL rather than in JS: this runs on every chat request
+      // when a token budget is configured, and a busy tenant's window can hold
+      // a lot of rows.
+      const filters: SQL[] = [gte(runs.createdAt, since)];
+      if (siteId) filters.push(eq(conversations.siteId, siteId));
+      const rows = await db
+        .select({
+          prompt: sql`coalesce(sum(${runs.promptTokens}), 0)`,
+          completion: sql`coalesce(sum(${runs.completionTokens}), 0)`,
+        })
+        .from(runs)
+        .innerJoin(conversations, eq(runs.conversationId, conversations.id))
+        .where(filters.length === 1 ? filters[0] : and(...filters));
+
+      // Postgres returns sums of integers as bigint, which postgres-js hands
+      // back as a string; SQLite returns a number.
+      const promptTokens = Number(rows[0]?.prompt ?? 0);
+      const completionTokens = Number(rows[0]?.completion ?? 0);
+      return { promptTokens, completionTokens, totalTokens: promptTokens + completionTokens };
     },
 
     async finishRun(id, patch) {
