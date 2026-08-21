@@ -2,6 +2,7 @@ node_modules
 dist
 .next
 .turbo
+.astro
 coverage
 *.tsbuildinfo
 *.log
