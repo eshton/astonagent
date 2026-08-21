@@ -29,10 +29,31 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
 
-  release:
-    name: release
+  # Secrets can't be read in a job-level `if`, so surface NPM_TOKEN presence
+  # as an output. Without it, `release` is skipped (grey) rather than failing.
+  release-gate:
+    name: release gate
     needs: build
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    outputs:
+      enabled: ${{ steps.check.outputs.enabled }}
+    steps:
+      - id: check
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -n "$NPM_TOKEN" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::NPM_TOKEN not set — skipping release. Set the secret to enable publishing."
+          fi
+
+  release:
+    name: release
+    needs: release-gate
+    if: needs.release-gate.outputs.enabled == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
