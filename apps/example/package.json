@@ -10,6 +10,7 @@
     "lint": "echo 'lint: skipped'",
     "typecheck": "tsc --noEmit",
     "db:migrate": "aston-db migrate --dialect sqlite --url ./aston.sqlite",
+    "db:migrate:pg": "aston-db migrate --dialect pg --url \"$DATABASE_URL\"",
     "test": "echo 'no tests'",
     "clean": "rm -rf .next .turbo aston.sqlite"
   },
@@ -22,6 +23,7 @@
     "better-sqlite3": "^11.7.0",
     "drizzle-orm": "^0.38.3",
     "next": "^15.1.4",
+    "postgres": "^3.4.5",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "zod": "^3.24.1"

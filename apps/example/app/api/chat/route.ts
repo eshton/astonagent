@@ -1,6 +1,5 @@
 import { createChatRoute } from "@astonagent/next";
-import { drizzleStore } from "@astonagent/db";
-import { db } from "@/lib/db";
+import { store } from "@/lib/db";
 import { getWeather } from "@/lib/tools";
 import { resolveProvider } from "@/lib/resolve-provider";
 import { resolveSkills } from "@/lib/resolve-skills";
@@ -17,7 +16,7 @@ const route = createChatRoute({
   // per provider — native for Anthropic/OpenAI, Ollama's search tool otherwise.
   skills: ({ body }) =>
     resolveSkills(body.skills, body.model as string | undefined, body.apiKey as string | undefined),
-  store: drizzleStore(db),
+  store,
   system: "You are a friendly assistant demoing the astonagent framework. Be concise.",
   tools: [getWeather],
 });
