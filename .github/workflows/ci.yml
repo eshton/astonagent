@@ -23,9 +23,12 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm -r typecheck
-      - run: pnpm -r test
-      - run: pnpm -r build
+      # Build first so every package's dist is fresh before typecheck/test.
+      # pnpm -r runs scripts per-package without building deps, which let a
+      # stale-dist mismatch (siteId) pass CI; turbo's ^build dependency fixes it.
+      - run: pnpm build
+      - run: pnpm typecheck
+      - run: pnpm test
 
   release:
     name: release
