@@ -1,7 +1,7 @@
 import { newId, type AstonMessage, type ContentPart, type ConversationStore } from "@astonagent/core";
 import { and, desc, eq, gte, sql, type SQL } from "drizzle-orm";
-import * as sqliteSchema from "./schema/sqlite.js";
-import * as pgSchema from "./schema/pg.js";
+import { astonSchema as sqliteSchema } from "./schema/sqlite.js";
+import { astonSchema as pgSchema } from "./schema/pg.js";
 
 type AnySchema = typeof sqliteSchema | typeof pgSchema;
 
